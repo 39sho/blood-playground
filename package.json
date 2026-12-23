@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "prepare-assets": "node scripts/prepare-assets.mjs",
     "deploy": "npm run build && wrangler deploy",
-    "worker:dev": "wrangler dev"
+    "worker:dev": "wrangler dev",
+    "prepare-clang-assets": "node scripts/prepare-clang-assets.mjs"
   },
   "dependencies": {
     "@codemirror/language": "^6.13.1",

@@ -6,7 +6,12 @@
 // Workers Static Assets, and Workers Static Assets do not answer Range
 // requests. R2 stores them; this Worker answers `/guest/*` with 200/206.
 
-const GUEST_FILES = new Set(['debian.erofs', 'blood-toolchain.ext4']);
+const GUEST_FILES = new Set([
+	'debian.erofs',
+	'blood-toolchain.ext4',
+	'clang.ext4',
+	'clang-libs.ext4',
+]);
 
 interface R2RangeLike {
 	offset?: number;

@@ -18,7 +18,32 @@ const BLOOD_BIN = '/opt/blood/blood';
 const PACKAGE_TOML = `Package {
     name: "playground"
     version: "0.1.0"
+    entry: "pg.main"
 }
+`;
+// PATH with the mounted Clang toolchain first, for `blood run` / `blood build`.
+const BLOOD_ENV = {
+	PATH: '/opt/clang/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+};
+const TOOLCHAIN_MOUNT = `
+set -e
+mkdir -p /opt/blood
+mount -o ro /dev/wdb /opt/blood
+`;
+// Mounts the Clang disks (wdc, wdd) and exposes their headers and libraries at
+// the paths Clang expects. Runs lazily on the first "実行".
+const COMPILER_MOUNT = `
+set -e
+mkdir -p /opt/clang/usr/lib/aarch64-linux-gnu
+mount -o ro /dev/wdc /opt/clang
+mount -o ro /dev/wdd /opt/clang/usr/lib/aarch64-linux-gnu
+if [ ! -e /usr/lib/gcc ]; then ln -s /opt/clang/usr/lib/gcc /usr/lib/gcc; fi
+for f in /opt/clang/usr/lib/aarch64-linux-gnu/*; do
+  b=\${f##*/}
+  if [ ! -e "/usr/lib/aarch64-linux-gnu/\$b" ] && [ ! -L "/usr/lib/aarch64-linux-gnu/\$b" ]; then
+    ln -s "\$f" "/usr/lib/aarch64-linux-gnu/\$b"
+  fi
+done
 `;
 
 // ---------- CodeMirror: Blood syntax (lightweight) ----------
@@ -129,6 +154,7 @@ const selectEl = $id<HTMLSelectElement>('example-select');
 const blurbEl = $id<HTMLParagraphElement>('example-blurb');
 const checkBtn = $id<HTMLButtonElement>('check-btn');
 const testBtn = $id<HTMLButtonElement>('test-btn');
+const runBtn = $id<HTMLButtonElement>('run-btn');
 const bootBtn = $id<HTMLButtonElement>('boot-btn');
 const bootPanel = $id<HTMLDivElement>('boot-panel');
 const bootProgressEl = $id<HTMLParagraphElement>('boot-progress');
@@ -181,10 +207,22 @@ let unkernel: UnkernelModule | null = null;
 let vm: KernelHandle | null = null;
 let bootMs = 0;
 let busy = false;
+let compilerReady = false;
 
 async function writeGuestFile(path: string, content: string) {
 	// exec's input closes stdin, so `cat` writes exactly the editor contents.
 	await vm!.exec('sh', ['-c', `cat > ${path}`], { user: 'user', input: content, timeout: 30000 });
+}
+
+async function ensureCompiler() {
+	if (compilerReady) return;
+	const setup = await vm!.exec('sh', ['-c', COMPILER_MOUNT], { user: 'root', timeout: 120000 });
+	if (setup.exitCode !== 0) {
+		throw new Error(
+			`Clang ツールチェーンを準備できませんでした: ${(setup.stderr || setup.stdout).trim()}`,
+		);
+	}
+	compilerReady = true;
 }
 
 function setStatus(state: 'idle' | 'loading' | 'ready' | 'running' | 'error', text: string) {
@@ -196,10 +234,12 @@ function syncButtons() {
 	const ready = vm !== null;
 	checkBtn.disabled = busy;
 	testBtn.disabled = busy;
+	runBtn.disabled = busy;
 	bootBtn.disabled = busy || ready;
 	selectEl.disabled = busy;
 	checkBtn.title = ready ? '' : 'エンジンを起動してから実行します';
 	testBtn.title = ready ? '' : 'エンジンを起動してから実行します';
+	runBtn.title = ready ? '' : 'エンジンを起動してから実行します';
 }
 
 function setBootProgress(text: string) {
@@ -259,19 +299,22 @@ async function bootEngine(): Promise<void> {
 	const t0 = performance.now();
 	const kernel = await mod.createKernel({
 		distro: assetUrl('debian.erofs'),
-		memoryMiB: 512,
-		memoryFallbackMiB: [384],
-		disks: [{ kind: 'http', url: assetUrl('blood-toolchain.ext4'), readOnly: true }],
+		memoryMiB: 1024,
+		memoryFallbackMiB: [768],
+		disks: [
+			{ kind: 'http', url: assetUrl('blood-toolchain.ext4'), readOnly: true },
+			{ kind: 'http', url: assetUrl('clang.ext4'), readOnly: true },
+			{ kind: 'http', url: assetUrl('clang-libs.ext4'), readOnly: true },
+		],
 		onProgress: (p) => setBootProgress(describeProgress(p)),
 		log: (msg) => console.debug('[unkernel]', msg),
 	});
 
 	setBootProgress('Blood ツールチェーンを読み込み中…（初回は 20 秒ほどかかることがあります）');
-	const mounted = await kernel.exec(
-		'sh',
-		['-c', 'mkdir -p /opt/blood && mount -o ro /dev/wdb /opt/blood'],
-		{ user: 'root', timeout: 60000 },
-	);
+	const mounted = await kernel.exec('sh', ['-c', TOOLCHAIN_MOUNT], {
+		user: 'root',
+		timeout: 60000,
+	});
 	if (mounted.exitCode !== 0) {
 		throw new Error(
 			`Blood ツールチェーンをマウントできませんでした: ${(mounted.stderr || mounted.stdout).trim()}`,
@@ -285,7 +328,12 @@ async function bootEngine(): Promise<void> {
 	);
 	await writeGuestFile(`${PROJECT_DIR}/main.blood`, currentCode());
 	// Warm the workspace store so the first visible run is not the slowest one.
-	await kernel.exec(BLOOD_BIN, ['check', '--json'], { user: 'user', cwd: PROJECT_DIR, timeout: 120000 });
+	await kernel.exec(BLOOD_BIN, ['check', '--json'], {
+		user: 'user',
+		cwd: PROJECT_DIR,
+		timeout: 120000,
+		env: BLOOD_ENV,
+	});
 
 	bootMs = performance.now() - t0;
 	setBootProgress('');
@@ -365,11 +413,17 @@ function parseJson(stdout: string): Record<string, unknown> | null {
 	return null;
 }
 
-function showBusy(kind: 'check' | 'test') {
-	resultEl.replaceChildren(
-		runHead(kind === 'check' ? 'チェック' : 'テスト', 'blood ' + (kind === 'check' ? 'check' : 'test --engine vm')),
-		verdict('busy', kind === 'check' ? 'チェックしています…' : 'テストを実行しています…'),
-	);
+function showBusy(kind: 'check' | 'test' | 'run') {
+	const title = kind === 'check' ? 'チェック' : kind === 'test' ? 'テスト' : '実行';
+	const meta =
+		kind === 'check' ? 'blood check' : kind === 'test' ? 'blood test --engine vm' : 'blood run --dev';
+	const text =
+		kind === 'check'
+			? 'チェックしています…'
+			: kind === 'test'
+				? 'テストを実行しています…'
+				: 'コンパイルして実行しています…（初回は時間がかかります）';
+	resultEl.replaceChildren(runHead(title, meta), verdict('busy', text));
 }
 
 function showBootError(error: unknown) {
@@ -585,9 +639,35 @@ function renderTests(res: ExecResult, elapsedMs: number) {
 	resultEl.replaceChildren(...children);
 }
 
+function renderRun(res: ExecResult, elapsedMs: number) {
+	const children: Node[] = [runHead('実行', `blood run --dev · ${Math.round(elapsedMs)} ms`)];
+	if (res.exitCode === 0) {
+		children.push(verdict('ok', '実行が完了しました（終了コード 0）'));
+	} else {
+		children.push(verdict('err', `実行に失敗しました（終了コード ${res.exitCode}）`));
+	}
+	const stdout = res.stdout.trimEnd();
+	if (stdout) {
+		children.push(h('pre', { class: 'pg-run-output', text: stdout }));
+	} else if (res.exitCode === 0) {
+		children.push(
+			h('pre', { class: 'pg-run-output pg-run-output-empty', text: '（標準出力はありません）' }),
+		);
+	}
+	if (res.stderr.trim()) {
+		children.push(rawBlock(res.stderr.trim(), '標準エラー'));
+	}
+	children.push(
+		footnote(
+			'main 関数（namespace pg）を定義すると実行できます。初回は Clang の読み込みとビルドで時間がかかり、2回目以降はキャッシュが効きます。',
+		),
+	);
+	resultEl.replaceChildren(...children);
+}
+
 // ---------- Actions ----------
 
-async function run(kind: 'check' | 'test') {
+async function run(kind: 'check' | 'test' | 'run') {
 	if (busy) return;
 	busy = true;
 	syncButtons();
@@ -598,22 +678,49 @@ async function run(kind: 'check' | 'test') {
 			await bootEngine();
 		}
 		const started = performance.now();
-		setStatus('running', kind === 'check' ? 'チェック中…' : 'テスト中…');
+		setStatus(
+			'running',
+			kind === 'check' ? 'チェック中…' : kind === 'test' ? 'テスト中…' : '実行中…',
+		);
 		bootPanel.hidden = true;
 		resultEl.hidden = false;
 		showBusy(kind);
 
 		await writeGuestFile(`${PROJECT_DIR}/main.blood`, currentCode());
-		const args = kind === 'check' ? ['check', '--json'] : ['test', '--engine', 'vm', '--json'];
-		const res = (await vm!.exec(BLOOD_BIN, args, {
-			user: 'user',
-			cwd: PROJECT_DIR,
-			timeout: 120000,
-		})) as ExecResult;
+		let res: ExecResult;
+		if (kind === 'run') {
+			if (!compilerReady) {
+				resultEl.replaceChildren(
+					runHead('実行', 'Clang ツールチェーンを準備中'),
+					verdict(
+						'busy',
+						'初回は Clang ツールチェーンを読み込みます（追加で約 200MB）。しばらくお待ちください…',
+					),
+				);
+			}
+			await ensureCompiler();
+			showBusy('run');
+			res = (await vm!.exec(BLOOD_BIN, ['run', '--dev'], {
+				user: 'user',
+				cwd: PROJECT_DIR,
+				timeout: 300000,
+				env: BLOOD_ENV,
+				maxBuffer: 16 * 1024 * 1024,
+			})) as ExecResult;
+		} else {
+			const args = kind === 'check' ? ['check', '--json'] : ['test', '--engine', 'vm', '--json'];
+			res = (await vm!.exec(BLOOD_BIN, args, {
+				user: 'user',
+				cwd: PROJECT_DIR,
+				timeout: 120000,
+				env: BLOOD_ENV,
+			})) as ExecResult;
+		}
 		const elapsed = performance.now() - started;
 
 		if (kind === 'check') renderCheck(res, elapsed);
-		else renderTests(res, elapsed);
+		else if (kind === 'test') renderTests(res, elapsed);
+		else renderRun(res, elapsed);
 		setStatus('ready', `準備完了 ${(bootMs / 1000).toFixed(1)}s`);
 	} catch (error) {
 		console.error(error);
@@ -621,8 +728,9 @@ async function run(kind: 'check' | 'test') {
 			showBootError(error);
 		} else {
 			const message = error instanceof Error ? error.message : String(error);
+			const title = kind === 'check' ? 'チェック' : kind === 'test' ? 'テスト' : '実行';
 			resultEl.replaceChildren(
-				runHead(kind === 'check' ? 'チェック' : 'テスト', 'エラー'),
+				runHead(title, 'エラー'),
 				verdict('err', `実行中にエラーが起きました: ${message}`),
 			);
 			setStatus('error', '実行エラー');
@@ -636,6 +744,7 @@ async function run(kind: 'check' | 'test') {
 bootBtn.addEventListener('click', () => void run('check'));
 checkBtn.addEventListener('click', () => void run('check'));
 testBtn.addEventListener('click', () => void run('test'));
+runBtn.addEventListener('click', () => void run('run'));
 
 syncButtons();
 setStatus('idle', '未起動');
@@ -644,7 +753,7 @@ setStatus('idle', '未起動');
 declare global {
 	interface Window {
 		__bloodPlayground?: {
-			run: (kind: 'check' | 'test') => Promise<void>;
+			run: (kind: 'check' | 'test' | 'run') => Promise<void>;
 			setCode: (code: string) => void;
 			state: () => { ready: boolean; busy: boolean; bootMs: number };
 		};

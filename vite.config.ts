@@ -6,7 +6,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const ASSET_DIR = resolve(root, '.cache/assets');
-const ASSET_FILES = new Set(['debian.erofs', 'blood-toolchain.ext4']);
+const ASSET_FILES = new Set([
+	'debian.erofs',
+	'blood-toolchain.ext4',
+	'clang.ext4',
+	'clang-libs.ext4',
+]);
 
 /**
  * Serves the large guest images from .cache/assets with HTTP Range support.

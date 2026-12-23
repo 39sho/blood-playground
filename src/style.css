@@ -553,6 +553,27 @@ select {
 	word-break: break-word;
 }
 
+.pg-run-output {
+	margin: 0 0 0.75rem;
+	padding: 0.85rem 0.95rem;
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--ok);
+	border-radius: 0.15rem 0.35rem 0.35rem 0.15rem;
+	background: var(--surface);
+	color: var(--ink);
+	font-family: var(--mono);
+	font-size: 0.8rem;
+	line-height: 1.75;
+	overflow-x: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.pg-run-output-empty {
+	border-left-color: var(--line-strong);
+	color: var(--muted);
+}
+
 .pg-test-list {
 	margin: 0;
 	padding: 0;

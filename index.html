@@ -37,9 +37,8 @@
 						</label>
 						<div class="pg-actions">
 							<button id="check-btn" class="pg-btn" type="button" disabled>チェック</button>
-							<button id="test-btn" class="pg-btn pg-btn-primary" type="button" disabled>
-								テスト実行
-							</button>
+							<button id="test-btn" class="pg-btn" type="button" disabled>テスト実行</button>
+							<button id="run-btn" class="pg-btn pg-btn-primary" type="button" disabled>実行</button>
 						</div>
 					</div>
 					<div class="pg-editor-frame">
@@ -60,13 +59,13 @@
 						<ul class="pg-boot-points">
 							<li><code>blood check</code> の診断を表示</li>
 							<li><code>blood test --engine vm</code> で純粋なテストを実行</li>
-							<li>ネイティブ実行や <code>main</code> の実行は対象外</li>
+							<li><code>blood run</code> で <code>main</code> をコンパイル・実行（Clang 同梱）</li>
 						</ul>
 						<button id="boot-btn" class="pg-btn pg-btn-primary pg-btn-lg" type="button">
 							エンジンを起動
 						</button>
 						<p class="pg-boot-note">
-							初回はカーネル・Debian イメージ・Blood ツールチェーンの読み込みで 200MB 前後の通信が発生します（2回目以降はブラウザにキャッシュされます）。Chrome / Edge 137+、Firefox 153+、Safari 27+（JSPI 対応ブラウザ）が必要です。
+							初回はカーネル・Debian イメージ・Blood ツールチェーンの読み込みで 200MB 前後の通信が発生します（2回目以降はブラウザにキャッシュされます）。「実行」の初回は Clang ツールチェーンを追加で読み込みます（約 200MB）。Chrome / Edge 137+、Firefox 153+、Safari 27+（JSPI 対応ブラウザ）が必要です。
 						</p>
 						<p class="pg-boot-progress" id="boot-progress" role="status" hidden></p>
 					</div>
