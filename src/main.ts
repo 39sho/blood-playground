@@ -27,8 +27,9 @@ const BLOOD_ENV = {
 };
 const TOOLCHAIN_MOUNT = `
 set -e
-mkdir -p /opt/blood
+mkdir -p /opt/blood /opt/pg-cache
 mount -o ro /dev/wdb /opt/blood
+mount -o ro /dev/wde /opt/pg-cache
 `;
 // Mounts the Clang disks (wdc, wdd) and exposes their headers and libraries at
 // the paths Clang expects. Runs lazily on the first "実行".
@@ -305,6 +306,7 @@ async function bootEngine(): Promise<void> {
 			{ kind: 'http', url: assetUrl('blood-toolchain.ext4'), readOnly: true },
 			{ kind: 'http', url: assetUrl('clang.ext4'), readOnly: true },
 			{ kind: 'http', url: assetUrl('clang-libs.ext4'), readOnly: true },
+			{ kind: 'http', url: assetUrl('warm-cache.ext4'), readOnly: true },
 		],
 		onProgress: (p) => setBootProgress(describeProgress(p)),
 		log: (msg) => console.debug('[unkernel]', msg),
@@ -327,6 +329,20 @@ async function bootEngine(): Promise<void> {
 		{ user: 'user', input: PACKAGE_TOML, timeout: 30000 },
 	);
 	await writeGuestFile(`${PROJECT_DIR}/main.blood`, currentCode());
+	// Reuse the prewarmed store (compiled std / object cache) so the first run
+	// takes seconds instead of rebuilding everything from scratch.
+	setBootProgress('ウォームキャッシュを展開中…');
+	const copied = await kernel.exec(
+		'sh',
+		[
+			'-c',
+			`if [ ! -d ${PROJECT_DIR}/.blood ] && [ -d /opt/pg-cache/.blood ]; then cp -a /opt/pg-cache/.blood ${PROJECT_DIR}/.blood; fi`,
+		],
+		{ user: 'user', timeout: 120000 },
+	);
+	if (copied.exitCode !== 0) {
+		console.warn('[blood-playground] warm cache copy failed, continuing cold:', copied.stderr);
+	}
 	// Warm the workspace store so the first visible run is not the slowest one.
 	await kernel.exec(BLOOD_BIN, ['check', '--json'], {
 		user: 'user',
@@ -643,6 +659,13 @@ function renderRun(res: ExecResult, elapsedMs: number) {
 	const children: Node[] = [runHead('実行', `blood run --dev · ${Math.round(elapsedMs)} ms`)];
 	if (res.exitCode === 0) {
 		children.push(verdict('ok', '実行が完了しました（終了コード 0）'));
+	} else if (`${res.stderr}\n${res.stdout}`.includes('expected exactly one build entry')) {
+		children.push(
+			verdict(
+				'err',
+				'実行するには main 関数が必要です — namespace pg に pub fn main() を定義してください',
+			),
+		);
 	} else {
 		children.push(verdict('err', `実行に失敗しました（終了コード ${res.exitCode}）`));
 	}

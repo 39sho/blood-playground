@@ -11,6 +11,7 @@ const GUEST_FILES = new Set([
 	'blood-toolchain.ext4',
 	'clang.ext4',
 	'clang-libs.ext4',
+	'warm-cache.ext4',
 ]);
 
 interface R2RangeLike {

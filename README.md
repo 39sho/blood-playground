@@ -16,6 +16,7 @@
 | `vite.config.ts` | Range リクエスト対応の静的アセット配信（開発・プレビュー用） |
 | `scripts/prepare-assets.mjs` | Debian イメージと Blood ツールチェーン ext4 の準備 |
 | `scripts/prepare-clang-assets.mjs` | `blood run` 用の Clang 19 + lld イメージ（2枚）の準備 |
+| `scripts/prepare-warm-cache.mjs` | 初回実行を速くするウォームキャッシュ（`.blood`）イメージの準備 |
 
 ## 必要なもの
 
@@ -28,6 +29,7 @@
 npm install
 npm run prepare-assets         # Debian と Blood ツールチェーンを用意（初回のみ）
 npm run prepare-clang-assets   # Clang 19 + lld のイメージを用意（初回のみ・実行機能用）
+npm run prepare-warm-cache     # ウォームキャッシュ（.blood）イメージを用意（初回のみ）
 npm run dev                    # http://127.0.0.1:5179/
 ```
 
@@ -42,24 +44,26 @@ npm run dev                    # http://127.0.0.1:5179/
 - `clang.ext4`（128MiB）: clang / lld / ヘッダ / LLVM / GCC ファイル
 - `clang-libs.ext4`（280MiB）: aarch64 の共有ライブラリと CRT オブジェクト
 
+`npm run prepare-warm-cache` は、プレイグラウンドと同じ `playground` パッケージを一度ビルドして `.blood`（コンパイル済み std・オブジェクトキャッシュ）を作り、`warm-cache.ext4`（112MiB）にまとめます。起動時にこの `.blood` をプロジェクトへコピーすることで、初回の `実行` が数秒で終わります。
+
 ## 動きの流れ
 
 1. 「エンジンを起動」を押すと、`unkernel` がブラウザ内で Debian を起動
-2. ツールチェーンの ext4 イメージを `/dev/wdb` として読み込み、`/opt/blood` に読み取り専用マウント
+2. ツールチェーンの ext4 イメージを `/dev/wdb` として読み込み、`/opt/blood` に読み取り専用マウント。ウォームキャッシュ（`/dev/wde`）の `.blood` を `/home/user/pg/.blood` にコピー
 3. ゲスト内の `/home/user/pg` に `package.blood` と `main.blood` を書き込み、`/opt/blood/blood` を実行
    - チェック: `blood check --json`
    - テスト: `blood test --engine vm --json`
    - 実行: 初回のみ `/dev/wdc`・`/dev/wdd` を `/opt/clang` にマウントし、ライブラリを `/usr/lib/aarch64-linux-gnu` へシンボリックリンクしてから `blood run --dev`
 4. 結果を解析して、診断・テスト結果・プログラムの標準出力を表示
 
-起動〜チェックまでは約 190MB、初回の「実行」では Clang イメージを追加で約 200MB 読み込みます（2 回目以降はブラウザキャッシュが効きます）。`blood run` の初回は Clang の読み込みとビルドで 15 秒前後、編集後の再実行は数秒かかります。
+起動〜チェックまでは約 280MB、初回の「実行」では Clang イメージの必要なページを追加で読み込みます（2 回目以降はブラウザキャッシュが効きます）。ウォームキャッシュにより、`blood run` の初回は Clang の読み込みとビルドを含めて 10 秒前後、編集後の再実行は数秒かかります。
 
 ## ビルドとデプロイ
 
 構成は「Cloudflare Workers（静的アプリ＋R2 の Range 配信）」です。
 
 - `dist/`（約 17MB、最大ファイルは unkernel.wasm の 13.3MB）は Workers Static Assets が配信
-- `debian.erofs`（約 74MiB）、`blood-toolchain.ext4`（256MiB）、`clang.ext4`（128MiB）、`clang-libs.ext4`（280MiB）は R2 バケット `blood-playground-guest` に置き、Worker の `/guest/*` が HTTP Range リクエストに 200 / 206 で応答
+- `debian.erofs`（約 74MiB）、`blood-toolchain.ext4`（256MiB）、`clang.ext4`（128MiB）、`clang-libs.ext4`（280MiB）、`warm-cache.ext4`（112MiB）は R2 バケット `blood-playground-guest` に置き、Worker の `/guest/*` が HTTP Range リクエストに 200 / 206 で応答
   - Workers Static Assets には 25MiB/ファイルの上限があり、Range リクエストにも対応していないため
 - 公開 URL: https://blood-playground.39sho.workers.dev/
 
@@ -76,13 +80,14 @@ npm run dev                    # http://127.0.0.1:5179/
 
 ### ゲストイメージを更新するとき
 
-R2 の 4 オブジェクトを差し替えます（`cf r2 objects put` の API 上限が 300MB なので、ext4 イメージは 280MiB 以下に抑えています）。
+R2 の 5 オブジェクトを差し替えます（`cf r2 objects put` の API 上限が 300MB なので、ext4 イメージは 280MiB 以下に抑えています）。
 
 ```sh
 npm run prepare-assets
 npm run prepare-clang-assets
+npm run prepare-warm-cache
 cf r2 buckets create --name blood-playground-guest   # 初回のみ
-for f in debian.erofs blood-toolchain.ext4 clang.ext4 clang-libs.ext4; do
+for f in debian.erofs blood-toolchain.ext4 clang.ext4 clang-libs.ext4 warm-cache.ext4; do
   cf r2 objects put "$f" --bucket-name blood-playground-guest \
     --file ".cache/assets/$f" --content-type application/octet-stream
 done
