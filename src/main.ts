@@ -27,17 +27,18 @@ const BLOOD_ENV = {
 };
 const TOOLCHAIN_MOUNT = `
 set -e
-mkdir -p /opt/blood /opt/pg-cache
+mkdir -p /opt/blood
 mount -o ro /dev/wdb /opt/blood
-mount -o ro /dev/wde /opt/pg-cache
 `;
-// Mounts the Clang disks (wdc, wdd) and exposes their headers and libraries at
-// the paths Clang expects. Runs lazily on the first "実行".
+// Mounts the Clang disks (wdc, wdd) and the warm cache (wde) and exposes the
+// compiler's headers and libraries at the paths Clang expects. Runs lazily on
+// the first "実行".
 const COMPILER_MOUNT = `
 set -e
-mkdir -p /opt/clang/usr/lib/aarch64-linux-gnu
+mkdir -p /opt/clang/usr/lib/aarch64-linux-gnu /opt/pg-cache
 mount -o ro /dev/wdc /opt/clang
 mount -o ro /dev/wdd /opt/clang/usr/lib/aarch64-linux-gnu
+mount -o ro /dev/wde /opt/pg-cache
 if [ ! -e /usr/lib/gcc ]; then ln -s /opt/clang/usr/lib/gcc /usr/lib/gcc; fi
 for f in /opt/clang/usr/lib/aarch64-linux-gnu/*; do
   b=\${f##*/}
@@ -223,6 +224,16 @@ async function ensureCompiler() {
 			`Clang ツールチェーンを準備できませんでした: ${(setup.stderr || setup.stdout).trim()}`,
 		);
 	}
+	// Replace the cold store created by the boot check with the prewarmed one
+	// (compiled std + object cache), so the first run compiles incrementally.
+	const warm = await vm!.exec(
+		'sh',
+		['-c', `if [ -d /opt/pg-cache/.blood ]; then rm -rf ${PROJECT_DIR}/.blood && cp -a /opt/pg-cache/.blood ${PROJECT_DIR}/.blood; fi`],
+		{ user: 'user', timeout: 120000 },
+	);
+	if (warm.exitCode !== 0) {
+		console.warn('[blood-playground] warm cache copy failed, continuing cold:', warm.stderr);
+	}
 	compilerReady = true;
 }
 
@@ -329,21 +340,7 @@ async function bootEngine(): Promise<void> {
 		{ user: 'user', input: PACKAGE_TOML, timeout: 30000 },
 	);
 	await writeGuestFile(`${PROJECT_DIR}/main.blood`, currentCode());
-	// Reuse the prewarmed store (compiled std / object cache) so the first run
-	// takes seconds instead of rebuilding everything from scratch.
-	setBootProgress('ウォームキャッシュを展開中…');
-	const copied = await kernel.exec(
-		'sh',
-		[
-			'-c',
-			`if [ ! -d ${PROJECT_DIR}/.blood ] && [ -d /opt/pg-cache/.blood ]; then cp -a /opt/pg-cache/.blood ${PROJECT_DIR}/.blood; fi`,
-		],
-		{ user: 'user', timeout: 120000 },
-	);
-	if (copied.exitCode !== 0) {
-		console.warn('[blood-playground] warm cache copy failed, continuing cold:', copied.stderr);
-	}
-	// Warm the workspace store so the first visible run is not the slowest one.
+	// Warm the workspace store so the first visible check/test is fast.
 	await kernel.exec(BLOOD_BIN, ['check', '--json'], {
 		user: 'user',
 		cwd: PROJECT_DIR,
@@ -714,10 +711,10 @@ async function run(kind: 'check' | 'test' | 'run') {
 		if (kind === 'run') {
 			if (!compilerReady) {
 				resultEl.replaceChildren(
-					runHead('実行', 'Clang ツールチェーンを準備中'),
+					runHead('実行', '初回の準備'),
 					verdict(
 						'busy',
-						'初回は Clang ツールチェーンを読み込みます（追加で約 200MB）。しばらくお待ちください…',
+						'初回は Clang ツールチェーンとウォームキャッシュを読み込みます。しばらくお待ちください…',
 					),
 				);
 			}

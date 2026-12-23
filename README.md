@@ -44,26 +44,26 @@ npm run dev                    # http://127.0.0.1:5179/
 - `clang.ext4`（128MiB）: clang / lld / ヘッダ / LLVM / GCC ファイル
 - `clang-libs.ext4`（280MiB）: aarch64 の共有ライブラリと CRT オブジェクト
 
-`npm run prepare-warm-cache` は、プレイグラウンドと同じ `playground` パッケージを一度ビルドして `.blood`（コンパイル済み std・オブジェクトキャッシュ）を作り、`warm-cache.ext4`（112MiB）にまとめます。起動時にこの `.blood` をプロジェクトへコピーすることで、初回の `実行` が数秒で終わります。
+`npm run prepare-warm-cache` は、プレイグラウンドと同じ `playground` パッケージを一度ビルドして `.blood`（コンパイル済み std・オブジェクトキャッシュ）を作り、`warm-cache.ext4`（112MiB）にまとめます。初回の `実行` 時にこの `.blood` をプロジェクトへコピーすることで、ビルドを差分だけにして実行を大幅に短縮します。
 
 ## 動きの流れ
 
 1. 「エンジンを起動」を押すと、`unkernel` がブラウザ内で Debian を起動
-2. ツールチェーンの ext4 イメージを `/dev/wdb` として読み込み、`/opt/blood` に読み取り専用マウント。ウォームキャッシュ（`/dev/wde`）の `.blood` を `/home/user/pg/.blood` にコピー
+2. ツールチェーンの ext4 イメージを `/dev/wdb` として読み込み、`/opt/blood` に読み取り専用マウント
 3. ゲスト内の `/home/user/pg` に `package.blood` と `main.blood` を書き込み、`/opt/blood/blood` を実行
    - チェック: `blood check --json`
    - テスト: `blood test --engine vm --json`
-   - 実行: 初回のみ `/dev/wdc`・`/dev/wdd` を `/opt/clang` にマウントし、ライブラリを `/usr/lib/aarch64-linux-gnu` へシンボリックリンクしてから `blood run --dev`
+   - 実行: 初回のみ `/dev/wdc`・`/dev/wdd`・`/dev/wde` を `/opt/clang`・`/opt/pg-cache` にマウントし、ライブラリを `/usr/lib/aarch64-linux-gnu` へシンボリックリンク、ウォームキャッシュの `.blood` に置き換えてから `blood run --dev`
 4. 結果を解析して、診断・テスト結果・プログラムの標準出力を表示
 
-起動〜チェックまでは約 280MB、初回の「実行」では Clang イメージの必要なページを追加で読み込みます（2 回目以降はブラウザキャッシュが効きます）。ウォームキャッシュにより、`blood run` の初回は Clang の読み込みとビルドを含めて 10 秒前後、編集後の再実行は数秒かかります。
+起動〜チェックまでは約 190MB、初回の「実行」ではウォームキャッシュと Clang の必要なページを追加で約 100MB 読み込みます（2 回目以降はブラウザキャッシュが効きます）。ウォームキャッシュにより、`blood run` の初回は Clang の読み込みとビルドを含めて 10 秒前後、編集後の再実行は数秒かかります。
 
 ## ビルドとデプロイ
 
 構成は「Cloudflare Workers（静的アプリ＋R2 の Range 配信）」です。
 
 - `dist/`（約 17MB、最大ファイルは unkernel.wasm の 13.3MB）は Workers Static Assets が配信
-- `debian.erofs`（約 74MiB）、`blood-toolchain.ext4`（256MiB）、`clang.ext4`（128MiB）、`clang-libs.ext4`（280MiB）、`warm-cache.ext4`（112MiB）は R2 バケット `blood-playground-guest` に置き、Worker の `/guest/*` が HTTP Range リクエストに 200 / 206 で応答
+- `debian.erofs`（約 74MiB）、`blood-toolchain.ext4`（208MiB）、`clang.ext4`（128MiB）、`clang-libs.ext4`（280MiB）、`warm-cache.ext4`（112MiB）は R2 バケット `blood-playground-guest` に置き、Worker の `/guest/*` が HTTP Range リクエストに 200 / 206 で応答
   - Workers Static Assets には 25MiB/ファイルの上限があり、Range リクエストにも対応していないため
 - 公開 URL: https://blood-playground.39sho.workers.dev/
 
@@ -116,8 +116,8 @@ npm run dev                  # Vite dev（.cache/assets から直接 Range 配�
 
 ## 制限
 
-- 実行（`blood run --dev`）は `namespace pg` の `pub fn main` をエントリとしてコンパイル・実行します
-- 実行は aarch64 エミュレーション上の Clang + lld なので、ネイティブ環境より遅いです（初回 15 秒前後、編集後は数秒）
+- 実行（`blood run --dev`）は `namespace pg` の `pub fn main` をエントリとしてコンパイル・実行します。例にはすべて `main` があるので、左上のサンプルを選んでそのまま実行できます
+- 実行は aarch64 エミュレーション上の Clang + lld なので、ネイティブ環境より遅いです（ウォームキャッシュ後は初回 10 秒前後、編集後は数秒〜）
 - VM テストはホストエフェクト（`Stdio` やファイルなど）を使うテストを拒否します
 - コンパイラは公式の `linux-arm64` リリース（ビルド `#834b4810`）で、書籍の検証環境（`#5e13f0cd`）とビルドがわずかに異なります
 - unkernel はまだ若いプロジェクト（v0.3 系）です

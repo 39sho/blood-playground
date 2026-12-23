@@ -5,7 +5,7 @@
 //
 // Needs: Node 24.20+, tar, mke2fs (e2fsprogs). Run once before `npm run dev`.
 import { spawnSync } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { cp, copyFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -68,12 +68,21 @@ if (!existsSync(TOOLCHAIN_IMAGE)) {
 	const staging = resolve(BUILD, 'ext4-root');
 	rmSync(staging, { recursive: true, force: true });
 	mkdirSync(staging, { recursive: true });
-	for (const name of ['blood', 'share', 'std-store']) {
+	// `std-archive` is not used by `blood check` / `test` / `run` with the
+	// fresh std store, and `share` is documentation only; dropping them trims
+	// ~28 MiB that the browser would otherwise fetch.
+	for (const name of ['blood', 'std-store']) {
 		await cp(resolve(TOOLCHAIN_DIR, name), resolve(staging, name), { recursive: true });
 	}
-	// 256 MiB keeps the image under the 300 MB Cloudflare API upload limit
+	const k2Std = resolve(staging, 'std-store/k2-std');
+	if (existsSync(k2Std)) {
+		for (const hash of readdirSync(k2Std)) {
+			rmSync(resolve(k2Std, hash, 'std-archive'), { recursive: true, force: true });
+		}
+	}
+	// 208 MiB keeps the image under the 300 MB Cloudflare API upload limit
 	// for `cf r2 objects put` / `wrangler r2 object put`.
-	run('mke2fs', ['-q', '-t', 'ext4', '-d', staging, '-L', 'blood-toolchain', '-F', TOOLCHAIN_IMAGE, '256M']);
+	run('mke2fs', ['-q', '-t', 'ext4', '-d', staging, '-L', 'blood-toolchain', '-F', TOOLCHAIN_IMAGE, '208M']);
 	rmSync(staging, { recursive: true, force: true });
 } else {
 	console.log(`✓ ${TOOLCHAIN_IMAGE} (cached)`);
