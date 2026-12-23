@@ -1,0 +1,14 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "blood-playground",
+	"compatibility_date": "2026-12-23",
+	"main": "worker/index.ts",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"run_worker_first": ["/guest/*"]
+	},
+	"observability": {
+		"enabled": true
+	}
+}

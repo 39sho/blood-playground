@@ -20,7 +20,7 @@ function guestAssets(): Plugin {
 		next: (err?: unknown) => void,
 	) => {
 		const rawUrl = req.url ?? '';
-		if (!rawUrl.startsWith('/assets/')) return next();
+		if (!rawUrl.startsWith('/guest/')) return next();
 		const name = basename(new URL(rawUrl, 'http://localhost').pathname);
 		if (!ASSET_FILES.has(name)) return next();
 		const file = resolve(ASSET_DIR, name);

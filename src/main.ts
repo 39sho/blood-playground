@@ -8,7 +8,7 @@ import { examples } from './examples';
 type UnkernelModule = typeof import('unkernel');
 type KernelHandle = Awaited<ReturnType<UnkernelModule['createKernel']>>;
 
-const ASSET_BASE = (import.meta.env.VITE_ASSET_BASE ?? `${import.meta.env.BASE_URL}assets`).replace(
+const ASSET_BASE = (import.meta.env.VITE_ASSET_BASE ?? `${import.meta.env.BASE_URL}guest`).replace(
 	/\/$/,
 	'',
 );
@@ -266,7 +266,7 @@ async function bootEngine(): Promise<void> {
 		log: (msg) => console.debug('[unkernel]', msg),
 	});
 
-	setBootProgress('Blood コンパイラをマウント中…');
+	setBootProgress('Blood ツールチェーンを読み込み中…（初回は 20 秒ほどかかることがあります）');
 	const mounted = await kernel.exec(
 		'sh',
 		['-c', 'mkdir -p /opt/blood && mount -o ro /dev/wdb /opt/blood'],

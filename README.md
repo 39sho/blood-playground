@@ -46,17 +46,40 @@ npm run dev              # http://127.0.0.1:5179/
 
 ## ビルドとデプロイ
 
+構成は「Cloudflare Workers（静的アプリ＋小さなプロキシ）＋ GitHub Releases（大きなゲストイメージ）」です。
+
+- `dist/`（約 17MB、最大ファイルは unkernel.wasm の 13.3MB）は Workers Static Assets が配信
+- `debian.erofs`（約 74MiB）と `blood-toolchain.ext4`（約 350MiB）は GitHub Release `guest-assets-v1` に置き、Worker の `/guest/*` が HTTP Range リクエストを中継
+  - Workers Static Assets には 25MiB/ファイルの上限があり、Range リクエストにも対応していないため
+  - GitHub Releases は Range に対応するが CORS ヘッダーを返さないため、同一オリジンの Worker でプロキシしている
+
+### Cloudflare Workers Builds（GitHub 連携）
+
+Cloudflare ダッシュボードで **Workers & Pages → Create application → GitHub** から `39sho/blood-playground` を選び、次の設定で接続します。
+
+- Worker name: `blood-playground`（`wrangler.jsonc` の `name` と一致）
+- Build command: `npm run build`
+- Deploy command: `npx wrangler deploy`（デフォルト）
+
+以降は `main` に push するたびに自動デプロイされます。`wrangler.jsonc` の `assets.binding` が `ASSETS`、`assets.run_worker_first` が `/guest/*` だけを Worker に流します。
+
+### 手動デプロイ
+
 ```sh
-npm run build     # dist/ に静的ファイルを生成
-npm run preview   # ローカルの Range 対応サーバーで確認
+npm run build
+npx wrangler deploy   # 初回は npx wrangler login が必要
 ```
 
-大きなゲストイメージ（`debian.erofs` / `blood-toolchain.ext4`）はリポジトリにも `dist/` にも含めません。デプロイ先では次の 2 点が必要です。
+### ゲストイメージを更新するとき
 
-- `dist/` を静的配信する
-- 2 つのイメージを **HTTP Range リクエスト対応** のストレージに置く
-  - 例: Cloudflare R2 + カスタムドメイン（Workers の Static Assets は 1 ファイル 25MiB の上限があるため、大きなイメージは R2 などに置く）
-  - URL はビルド時に `VITE_ASSET_BASE=https://assets.example.com/blood npm run build` で指定（既定は `/assets`）
+`.cache/assets` の 2 ファイルを新しいタグ（例: `guest-assets-v2`）の GitHub Release にアップロードし、`worker/index.ts` の `UPSTREAM_BASE` を書き換えて push します。
+
+### ローカルで確認するとき
+
+```sh
+npm run dev                  # Vite dev（.cache/assets から直接 Range 配信）
+npm run build && npx wrangler dev   # 本番と同じ Worker + GitHub Releases 経由
+```
 
 ### 書籍への埋め込み
 
