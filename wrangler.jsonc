@@ -8,6 +8,12 @@
 		"binding": "ASSETS",
 		"run_worker_first": ["/guest/*"]
 	},
+	"r2_buckets": [
+		{
+			"binding": "GUEST",
+			"bucket_name": "blood-playground-guest"
+		}
+	],
 	"observability": {
 		"enabled": true
 	}

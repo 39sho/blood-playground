@@ -46,40 +46,44 @@ npm run dev              # http://127.0.0.1:5179/
 
 ## ビルドとデプロイ
 
-構成は「Cloudflare Workers（静的アプリ＋小さなプロキシ）＋ GitHub Releases（大きなゲストイメージ）」です。
+構成は「Cloudflare Workers（静的アプリ＋R2 の Range 配信）」です。
 
 - `dist/`（約 17MB、最大ファイルは unkernel.wasm の 13.3MB）は Workers Static Assets が配信
-- `debian.erofs`（約 74MiB）と `blood-toolchain.ext4`（約 350MiB）は GitHub Release `guest-assets-v1` に置き、Worker の `/guest/*` が HTTP Range リクエストを中継
+- `debian.erofs`（約 74MiB）と `blood-toolchain.ext4`（256MiB）は R2 バケット `blood-playground-guest` に置き、Worker の `/guest/*` が HTTP Range リクエストに 200 / 206 で応答
   - Workers Static Assets には 25MiB/ファイルの上限があり、Range リクエストにも対応していないため
-  - GitHub Releases は Range に対応するが CORS ヘッダーを返さないため、同一オリジンの Worker でプロキシしている
+- 公開 URL: https://blood-playground.39sho.workers.dev/
 
 ### Cloudflare Workers Builds（GitHub 連携）
 
-Cloudflare ダッシュボードで **Workers & Pages → Create application → GitHub** から `39sho/blood-playground` を選び、次の設定で接続します。
+`39sho/blood-playground` は Cloudflare Workers Builds に接続済みです。
 
 - Worker name: `blood-playground`（`wrangler.jsonc` の `name` と一致）
 - Build command: `npm run build`
 - Deploy command: `npx wrangler deploy`（デフォルト）
+- `main` に push するたびに自動デプロイ
 
-以降は `main` に push するたびに自動デプロイされます。`wrangler.jsonc` の `assets.binding` が `ASSETS`、`assets.run_worker_first` が `/guest/*` だけを Worker に流します。
-
-### 手動デプロイ
-
-```sh
-npm run build
-npx wrangler deploy   # 初回は npx wrangler login が必要
-```
+`wrangler.jsonc` の `assets.binding` が `ASSETS`、`assets.run_worker_first` が `/guest/*` だけを Worker に流し、`r2_buckets` の `GUEST` が R2 バケットに束縛されます。
 
 ### ゲストイメージを更新するとき
 
-`.cache/assets` の 2 ファイルを新しいタグ（例: `guest-assets-v2`）の GitHub Release にアップロードし、`worker/index.ts` の `UPSTREAM_BASE` を書き換えて push します。
+R2 の 2 オブジェクトを差し替えます（`cf r2 objects put` の API 上限が 300MB なので、ext4 イメージは 256MiB に抑えています）。
+
+```sh
+npm run prepare-assets
+cf r2 buckets create --name blood-playground-guest   # 初回のみ
+cf r2 objects put debian.erofs --bucket-name blood-playground-guest \
+  --file .cache/assets/debian.erofs --content-type application/octet-stream
+cf r2 objects put blood-toolchain.ext4 --bucket-name blood-playground-guest \
+  --file .cache/assets/blood-toolchain.ext4 --content-type application/octet-stream
+```
 
 ### ローカルで確認するとき
 
 ```sh
 npm run dev                  # Vite dev（.cache/assets から直接 Range 配信）
-npm run build && npx wrangler dev   # 本番と同じ Worker + GitHub Releases 経由
 ```
+
+`npm run build && npx wrangler dev` はローカルの R2 シミュレーションを使うため、`--remote` を付けるか事前にローカルへオブジェクトを投入しない限り `/guest/*` は 404 になります。
 
 ### 書籍への埋め込み
 
@@ -87,7 +91,7 @@ npm run build && npx wrangler dev   # 本番と同じ Worker + GitHub Releases �
 
 ```html
 <iframe
-  src="https://playground.example.com/"
+  src="https://blood-playground.39sho.workers.dev/"
   title="Blood Playground"
   style="width: 100%; height: 720px; border: 1px solid #e2d6c5; border-radius: 4px"
   loading="lazy"

@@ -71,7 +71,9 @@ if (!existsSync(TOOLCHAIN_IMAGE)) {
 	for (const name of ['blood', 'share', 'std-store']) {
 		await cp(resolve(TOOLCHAIN_DIR, name), resolve(staging, name), { recursive: true });
 	}
-	run('mke2fs', ['-q', '-t', 'ext4', '-d', staging, '-L', 'blood-toolchain', '-F', TOOLCHAIN_IMAGE, '350M']);
+	// 256 MiB keeps the image under the 300 MB Cloudflare API upload limit
+	// for `cf r2 objects put` / `wrangler r2 object put`.
+	run('mke2fs', ['-q', '-t', 'ext4', '-d', staging, '-L', 'blood-toolchain', '-F', TOOLCHAIN_IMAGE, '256M']);
 	rmSync(staging, { recursive: true, force: true });
 } else {
 	console.log(`✓ ${TOOLCHAIN_IMAGE} (cached)`);
